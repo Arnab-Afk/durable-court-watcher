@@ -1,0 +1,23 @@
+{
+  "name": "durable-court-watcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}
