@@ -7,6 +7,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import { Harness, ToolResultEntry, type Conversation, type SubmissionId } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createWatcherExtension, createWatcherRegistry } from "../src/agent/extension.js";
+import { createBindableWriter } from "../src/runtime/host.js";
 import { Captcha } from "../src/agent/signals.js";
 import { BackoffActiveError, BudgetExhaustedError } from "../src/portals/client.js";
 import { createSessionStore, type SessionStore } from "../src/portals/sessions.js";
@@ -66,15 +67,18 @@ describe("fetch_case", () => {
     const models = createModels();
     models.setProvider(faux.provider);
     const model = faux.getModel();
+    const writer = createBindableWriter();
     const registry = createWatcherRegistry({
       search: { name: "none", search: async () => [] },
       portals: { adapters: { high: adapter }, sessions },
+      writer,
     });
     harness = await Harness.open(
       await openNodeSqliteStorage(dbPath),
       { models, registry, now: () => clock, onWake: () => {}, settings: { toolExecution: "sequential" } },
       context,
     );
+    writer.bind(harness);
     root = await harness.root(context, { agent: { model: { provider: model.provider, modelId: model.id } } });
   }
 
@@ -100,6 +104,8 @@ describe("fetch_case", () => {
       ...Array.from({ length: repeats }, () =>
         fauxAssistantMessage(fauxToolCall("fetch_case", { cnr: CNR }), { stopReason: "toolUse" }),
       ),
+      fauxAssistantMessage("done"),
+      fauxAssistantMessage("done"),
       fauxAssistantMessage("done"),
     ]);
     const submission = await root.submit({ type: "input", content: "check" }, context);
@@ -177,6 +183,7 @@ describe("fetch_case", () => {
     const tool = createWatcherExtension({
       search: { name: "none", search: async () => [] },
       portals: { adapters: { high: adapter }, sessions },
+      writer: createBindableWriter(),
     }).tools?.find((t) => t.name === "fetch_case");
     assert.equal(tool?.replay, "safe");
   });

@@ -3,7 +3,13 @@ import type { DocumentReader, TaskId, Tx } from "@earendil-works/pi-durable";
 import { PendingWaitDoc, WatchIndexDoc, type PendingWait } from "./docs.js";
 
 export const CAPTCHA_WAIT_MS = 10 * 60 * 1000;
+/** The Supreme Court page refreshes its CAPTCHA every 5 minutes. */
+export const SUPREME_CAPTCHA_WAIT_MS = 5 * 60 * 1000;
 export const APPROVAL_WAIT_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function captchaWaitMs(courtType: "supreme" | "high" | "district"): number {
+  return courtType === "supreme" ? SUPREME_CAPTCHA_WAIT_MS : CAPTCHA_WAIT_MS;
+}
 
 export function waitIdFor(type: PendingWait["type"], taskId: TaskId, n: number): string {
   return `${type}-${taskId}-${n}`;
