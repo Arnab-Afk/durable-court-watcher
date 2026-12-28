@@ -294,7 +294,7 @@ Fetched 2026-12-27 with ordinary GET requests to each homepage, its linked polic
 - Disclaimer: verify information against the official record; it is not legal evidence; no liability for inaccuracy or delay.
 - Hyperlinking Policy: covers outbound links only.
 - No separate Terms and Conditions or Privacy Policy link was found in the footer.
-- Rate limits: none published in the pages or response headers. Case search requires a CAPTCHA, and the page loads a CSRF-protection script.
+- Rate limits: none published in the pages or response headers. Case search requires a CAPTCHA. The `csrf-magic.js` include is commented out; requests instead carry an `app_token` (see below).
 
 ### hcservices.ecourts.gov.in (High Courts)
 
@@ -322,6 +322,42 @@ Fetched 2026-12-27 with ordinary GET requests to each homepage, its linked polic
   - Copyright Policy: same acknowledgment and usage terms as eCourts; third-party material needs the owner's authorization.
 - [Disclaimer](https://www.sci.gov.in/disclaimer/): general information only; original records are final; content may be out of date.
 - Rate limits: none published in the pages or response headers. The case-status, cause-list, and daily-order pages include a CAPTCHA question.
+
+### CNR lookup flows (update 2026-12-28)
+
+Observed with read-only GET requests to each lookup page, its scripts, and its CAPTCHA image. No lookup was submitted and no CAPTCHA was answered. Submission endpoints and response envelopes come from the portals' own JavaScript. Case-detail markup comes from publicly captured responses and third-party parsers, so it still needs a live, human-answered check.
+
+**District Courts** (`https://services.ecourts.gov.in/ecourtindia_v6/`)
+
+- Cookies: `SERVICES_SESSID` (path `/ecourtindia_v6`) and `JSESSION`.
+- Form: `cino` and `fcaptcha_code` (max 6). Hidden `app_token` starts empty.
+- CAPTCHA: on load, `common_header.js` POSTs `?p=casestatus/getCaptcha`, which returns `div_captcha` and an `app_token`. The image is `/ecourtindia_v6/vendor/securimage/securimage_show.php?<hash>` (PNG).
+- Lookup: `POST /ecourtindia_v6/?p=cnr_status/searchByCNR/` with `cino`, `fcaptcha_code`, `ajax_req=true`, `app_token`.
+- Every AJAX call sends `delimeter` and a second, rotating header whose name and value are read from `js/components.js`. Each JSON reply carries the next `app_token`.
+- Response: JSON. Failures use `errormsg`; success HTML is in `casetype_list`. Some failures are plain text followed by `#####<app_token>`.
+- Orders: `displayPdf(normal_v, case_num, court_code, filename, appFlag)` POSTs `?p=home/display_pdf` and returns `{ order: "reports/<file>.pdf" }`.
+- The adapter does not use `cnr_status/viewCNRHistory/`, which the page uses for linked matters without a CAPTCHA.
+
+**High Courts** (`https://hcservices.ecourts.gov.in/hcservices/`)
+
+- Cookies: `HCSERVICES_SESSID` and `JSESSION`. No CSRF token field.
+- Form: `cino` and `captcha` (max 6).
+- CAPTCHA: `/hcservices/securimage/securimage_show.php?<hash>` (PNG).
+- Lookup: `POST /hcservices/cases_qry/index_qry.php` with `captcha`, `cino`, `appFlag=web`, `action_code=fetchStateDistCourtNew`, `caseStatusSearchType=CNRNumber`.
+- Response: raw text. Empty means not found, `Invalid Captcha` means a wrong answer, and `ERROR_VAL` or `THERE IS AN ERROR` means an error. Otherwise the body is case history HTML.
+- Orders: `cases/display_pdf.php?filename=...&caseno=...&cCode=...&cino=...&state_code=...&appFlag=`.
+
+Both eCourts portals render case details, case status, hearing history, and orders as HTML tables. Their order links are tied to the session, so the adapters store `url: null` and `fetchOrderPdf` reopens the case through the CAPTCHA flow.
+
+**Supreme Court** (`https://www.sci.gov.in/case-status-cnr-number/`)
+
+- Form `#sciapi-services-case-status-cnr-no`: `cnr_no`, `siwp_captcha_value` (max 8), and hidden `scid`, `tok_<hash>`, `sci_form_nonce`, `_wp_http_referer`, `_form_time`, `_form_signature`, `es_ajax_request=1`.
+- CAPTCHA: `https://www.sci.gov.in/?_siwp_captcha&id=<scid>` (PNG, sets `PHPSESSID`). The page labels it a CAPTCHA question, replaces `scid` with a fresh 40-character value on load, and refreshes the image every 5 minutes.
+- Lookup: `POST /wp-admin/admin-ajax.php` with the non-empty form fields plus `action=get_case_status_cnr_no` and `language=en`.
+- Response: `{ success, data }`. Success `data` is HTML or `{ resultsHtml }`; failure `data` is a JSON string `{ message }`. Result rows carry `data-diary-no`, `data-diary-year`, and optionally `data-tab-name`.
+- Details: `GET /wp-admin/admin-ajax.php?diary_no=...&diary_year=...&tab_name=...&action=get_case_details&es_ajax_request=1&language=en`. The adapter reads the main table and the `listing_dates` and `judgement_orders` tabs.
+- Orders: `/view-pdf/?diary_no=...&type=...&order_date=...&from=...` embeds `/sci-get-pdf/?...`. The site lists `api.sci.gov.in` as an official link host, and public references show order PDFs served from it. `PortalClient` allows that host for `.pdf` paths only.
+- `PortalClient` enforces the `robots.txt` rule that only `/wp-admin/admin-ajax.php` is allowed under `/wp-admin/`.
 
 ### Implications
 

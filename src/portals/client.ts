@@ -9,6 +9,52 @@ import { errorMessage, redact, redactError } from "../util/secrets.js";
 
 export const OFFICIAL_PORTAL_HOSTS = ["www.sci.gov.in", "hcservices.ecourts.gov.in", "services.ecourts.gov.in"] as const;
 
+/** Official Supreme Court host that serves order PDFs linked from www.sci.gov.in. */
+export const SCI_DOCUMENT_HOST = "api.sci.gov.in";
+
+/** Query parameters whose values are safe to log. */
+const LOGGABLE_PARAMS = new Set(["p", "action", "tab_name"]);
+
+/** Drops query values that may carry session tokens, CAPTCHA ids, or document tokens. */
+export function loggableUrl(url: URL): string {
+  if (url.search === "") return url.href;
+  const params = [...url.searchParams].map(([name, value]) => {
+    if (value === "") return name === "_siwp_captcha" ? name : "[redacted]";
+    const safeName = /^tok_/i.test(name) ? "tok" : /^[A-Za-z_][A-Za-z0-9_-]{0,31}$/.test(name) ? name : "[redacted]";
+    const safeValue = LOGGABLE_PARAMS.has(name) && /^[A-Za-z0-9_/-]{0,64}$/.test(value) ? value : "[redacted]";
+    return `${safeName}=${safeValue}`;
+  });
+  return `${url.origin}${url.pathname}?${params.join("&")}`;
+}
+
+function allowedByRobots(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  if (host === SCI_DOCUMENT_HOST) return /\.pdf$/i.test(url.pathname);
+  if (host !== "www.sci.gov.in") return true;
+  let path = url.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  path = path.toLowerCase().replace(/\/{2,}/g, "/");
+  return !path.startsWith("/wp-admin") || path === "/wp-admin/admin-ajax.php";
+}
+
+function mergeCookies(current: string | null, setCookies: readonly string[]): string {
+  const jar = new Map<string, string>();
+  for (const part of (current ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0) jar.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+  }
+  for (const cookie of setCookies) {
+    const pair = cookie.split(";")[0] ?? "";
+    const at = pair.indexOf("=");
+    if (at > 0) jar.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
+  }
+  return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+}
+
 export interface RequestMeta {
   readonly reason: string;
   readonly cnr: string | null;
@@ -73,7 +119,7 @@ export function createHttpClient(options: HttpClientOptions): PortalClient {
     backoff,
     logPath,
     userAgent = DEFAULT_USER_AGENT,
-    allowedHosts = OFFICIAL_PORTAL_HOSTS,
+    allowedHosts = [...OFFICIAL_PORTAL_HOSTS, SCI_DOCUMENT_HOST],
     minIntervalMs = 3_000,
     timeoutMs = 30_000,
     maxRedirects = 5,
@@ -89,6 +135,7 @@ export function createHttpClient(options: HttpClientOptions): PortalClient {
     const url = new URL(raw);
     if (url.protocol !== "https:" && url.protocol !== "http:") throw new HostNotAllowedError(url.protocol);
     if (!allowed.has(url.host.toLowerCase())) throw new HostNotAllowedError(url.host);
+    if (!allowedByRobots(url)) throw new HostNotAllowedError(`${url.host}${url.pathname}`);
     return url;
   }
 
@@ -136,15 +183,20 @@ export function createHttpClient(options: HttpClientOptions): PortalClient {
 
       const startedAt = now();
       lastRequestAt.set(host, startedAt);
-      const base = { timestamp: new Date(startedAt).toISOString(), url: url.href, reason: meta.reason, cnr: meta.cnr };
+      const base = { timestamp: new Date(startedAt).toISOString(), url: loggableUrl(url), reason: meta.reason, cnr: meta.cnr };
 
       let response: Response;
       try {
         response = await doFetch(url, { ...init, headers, redirect: "manual", signal: AbortSignal.any(signals) });
       } catch (error) {
-        await log({ ...base, status: null, error: errorMessage(error) });
+        const clean = redactError(error);
+        const hide = (text: string) =>
+          url.search === "" ? text : text.split(url.href).join(base.url).split(url.search).join("");
+        clean.message = hide(clean.message);
+        if (clean.stack !== undefined) clean.stack = hide(clean.stack);
+        await log({ ...base, status: null, error: hide(errorMessage(error)) });
         if (!context.abortSignal?.aborted && !init.signal?.aborted) await backoff.recordFailure(key, null, context);
-        throw redactError(error);
+        throw clean;
       }
       await log({ ...base, status: response.status });
 
@@ -160,18 +212,36 @@ export function createHttpClient(options: HttpClientOptions): PortalClient {
     async request(rawUrl, init, meta, context) {
       let url = checkUrl(rawUrl);
       let current: RequestInit = { ...init };
+      const redirectCookies: string[] = [];
       for (let redirects = 0; ; redirects++) {
         const response = await hop(url, current, meta, context);
         const location = response.headers.get("location");
-        if (!REDIRECTS.has(response.status) || location === null) return response;
+        if (!REDIRECTS.has(response.status) || location === null) {
+          if (redirectCookies.length === 0) return response;
+          const headers = new Headers(response.headers);
+          headers.delete("set-cookie");
+          for (const cookie of [...redirectCookies, ...response.headers.getSetCookie()]) {
+            headers.append("set-cookie", cookie);
+          }
+          return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+        }
         await response.body?.cancel();
-        if (redirects >= maxRedirects) throw new Error(`Too many redirects for ${redact(url.href)}`);
+        if (redirects >= maxRedirects) throw new Error(`Too many redirects for ${redact(loggableUrl(url))}`);
         const next = checkUrl(new URL(location, url));
         if (next.origin !== url.origin) {
           const headers = new Headers(current.headers);
           headers.delete("cookie");
           headers.delete("authorization");
           current = { ...current, headers };
+          redirectCookies.length = 0;
+        } else {
+          const setCookies = response.headers.getSetCookie();
+          if (setCookies.length > 0) {
+            redirectCookies.push(...setCookies);
+            const headers = new Headers(current.headers);
+            headers.set("cookie", mergeCookies(headers.get("cookie"), setCookies));
+            current = { ...current, headers };
+          }
         }
         url = next;
         const method = (current.method ?? "GET").toUpperCase();
