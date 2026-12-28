@@ -6,11 +6,11 @@ import type { CourtType } from "../src/state/docs.js";
 const NOW = Date.parse("2026-12-28T00:00:00+05:30");
 
 const SAMPLES: ReadonlyArray<[string, CourtType]> = [
-  ["SCIN010123452024", "supreme"],
-  ["DLHC010012342023", "high"],
-  ["MNHC020045672022", "high"],
-  ["DLCT010056782021", "district"],
-  ["KAHC010099992020", "high"],
+  ["SCIN010067792025", "supreme"], // Supreme Court
+  ["PHHC011286872026", "high"], // Punjab & Haryana High Court
+  ["DLHC010112222023", "high"], // Delhi High Court
+  ["UPHC011089072015", "high"], // Allahabad High Court
+  ["DLNT010123762023", "district"], // Delhi district court
 ];
 
 describe("CNR parser", () => {

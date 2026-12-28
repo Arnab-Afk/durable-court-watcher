@@ -1,8 +1,8 @@
 export const REDACTED = "[redacted]";
 
-export type SecretName = "RESPAN_API_KEY" | "WEBHOOK_URL" | "SEARCH_API_KEY";
+export type SecretName = "RESPAN_API_KEY" | "WEBHOOK_URL" | "SEARCH_API_KEY" | "EXA_API_KEY";
 
-const FIXED_SECRETS: readonly SecretName[] = ["RESPAN_API_KEY", "WEBHOOK_URL", "SEARCH_API_KEY"];
+const FIXED_SECRETS: readonly SecretName[] = ["RESPAN_API_KEY", "WEBHOOK_URL", "SEARCH_API_KEY", "EXA_API_KEY"];
 const SEARCH_SECRET = /^SEARCH_[A-Z0-9_]*(KEY|TOKEN|SECRET)$/;
 
 function secretNames(): string[] {
@@ -29,11 +29,11 @@ export function requireSecret(name: SecretName): string {
   return value;
 }
 
-/** Optional search credentials: SEARCH_API_KEY and any SEARCH_*_KEY, _TOKEN, or _SECRET. */
+/** Optional search credentials: EXA_API_KEY, SEARCH_API_KEY and any SEARCH_*_KEY, _TOKEN, or _SECRET. */
 export function getSearchSecrets(): Record<string, string> {
   const found: Record<string, string> = {};
   for (const name of secretNames()) {
-    if (!name.startsWith("SEARCH_")) continue;
+    if (!name.startsWith("SEARCH_") && name !== "EXA_API_KEY") continue;
     const value = readEnv(name);
     if (value !== undefined) found[name] = value;
   }
@@ -82,6 +82,16 @@ function variants(value: string): string[] {
     }
   }
   return [...out];
+}
+
+/** Every configured secret and its encoded variants, keyed by variable name. */
+export function secretVariants(): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const name of secretNames()) {
+    const value = readEnv(name);
+    if (value !== undefined) found.set(name, variants(value));
+  }
+  return found;
 }
 
 function currentVariants(): string[] {
