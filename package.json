@@ -9,7 +9,9 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test --test-reporter=spec \"dist-test/test/**/*.test.js\"",
+    "test": "tsc -p tsconfig.test.json && node --test --test-reporter=spec \"dist-test/test/*.test.js\"",
+    "test:crash": "tsc -p tsconfig.test.json && node --test --test-concurrency=1 --test-reporter=spec dist-test/test/crash/crash-recovery.test.js",
+    "watcher": "tsc && node dist/cli.js",
     "webhook-sink": "node dist/webhook-sink.js",
     "smoke": "tsc && node dist/smoke.js"
   },

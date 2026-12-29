@@ -10,6 +10,7 @@ import { createSearchProvider, type SearchProvider } from "../search/index.js";
 import { createCaseBackoffGate } from "../state/backoff.js";
 import { createBudgetGate } from "../state/budget.js";
 import { createWatcherHooks } from "./hooks.js";
+import { CaseWatch } from "./tasks/case-watch.js";
 import { CheckReview } from "./tasks/check-review.js";
 import { createDownloadOrderPdfTool } from "./tools/download-order-pdf.js";
 import { createFetchCaseTool } from "./tools/fetch-case.js";
@@ -69,7 +70,7 @@ export function createWatcherExtension(options: WatcherExtensionOptions = {}) {
     return defineExtension({
       name: "court-watcher",
       tools,
-      tasks: [CheckReview],
+      tasks: [CaseWatch, CheckReview],
       hooks: createWatcherHooks({ writer, sessions: deps.sessions }),
     });
   }

@@ -110,15 +110,16 @@ function scrubStream(model: Model<string>, open: () => AssistantMessageEventStre
 }
 
 export function createRespanProvider(
-  modelId = modelIdFromEnv(),
+  modelId: string | readonly string[] = modelIdFromEnv(),
   api: ProviderStreams = openAICompletionsApi(),
 ): Provider<"openai-completions"> {
+  const ids = [...new Set(typeof modelId === "string" ? [modelId] : modelId)];
   return createProvider({
     id: RESPAN_PROVIDER_ID,
     name: "Respan",
     baseUrl: RESPAN_BASE_URL,
     auth: { apiKey: respanAuth },
-    models: [respanModel(modelId)],
+    models: ids.map((id) => respanModel(id)),
     api: {
       stream: (model, context, options) => scrubStream(model, () => api.stream(model, context, options)),
       streamSimple: (model, context, options) => scrubStream(model, () => api.streamSimple(model, context, options)),

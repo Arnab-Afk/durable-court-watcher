@@ -48,7 +48,10 @@ function result(value: Record<string, unknown>, isError = false): ToolExecutionR
   };
 }
 
-function checkResult(check: CheckState): ToolExecutionResult {
+function checkResult(
+  check: CheckState,
+  orders: readonly { orderId: string; orderDate: string }[] = [],
+): ToolExecutionResult {
   return result(
     {
       cnr: check.cnr,
@@ -56,10 +59,16 @@ function checkResult(check: CheckState): ToolExecutionResult {
       changeHash: check.changeHash,
       summary: check.summary,
       newOrderIds: [...check.newOrderIds],
+      orders: orders.map((order) => ({ orderId: order.orderId, orderDate: order.orderDate })),
       retryAfter: check.retryAfter,
     },
     check.outcome === "error",
   );
+}
+
+async function storedOrders(api: Api, cnr: string, context: Context) {
+  const state = await api.snapshot(CaseDoc, cnr, context);
+  return (state?.orders ?? []).map((order) => ({ orderId: order.orderId, orderDate: order.orderDate }));
 }
 
 function clean(text: string, max = 500): string {
@@ -229,7 +238,7 @@ export function createFetchCaseTool({ adapters, sessions }: FetchCaseDeps) {
       return copyCheck(check);
     }, context);
     await cleanup(api, context);
-    return checkResult(check);
+    return checkResult(check, await storedOrders(api, cnr, context));
   };
 
   const recordSnapshot = async (
@@ -287,7 +296,7 @@ export function createFetchCaseTool({ adapters, sessions }: FetchCaseDeps) {
       return copyCheck(check);
     }, context);
     await cleanup(api, context);
-    return checkResult(check);
+    return checkResult(check, await storedOrders(api, cnr, context));
   };
 
   const run = async (input: string, api: Api, context: Context): Promise<Outcome> => {
@@ -301,7 +310,7 @@ export function createFetchCaseTool({ adapters, sessions }: FetchCaseDeps) {
     }
     if (check?.fetched) {
       await cleanup(api, context);
-      return checkResult(check as CheckState);
+      return checkResult(check as CheckState, await storedOrders(api, cnr, context));
     }
     const index = await api.snapshot(WatchIndexDoc, context);
     if (index === undefined || !Object.hasOwn(index.cases, cnr)) {
