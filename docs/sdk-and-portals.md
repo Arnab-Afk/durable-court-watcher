@@ -298,7 +298,7 @@ Fetched 2026-12-27 with ordinary GET requests to each homepage, its linked polic
 
 ### hcservices.ecourts.gov.in (High Courts)
 
-- Redirects to `https://hcservices.ecourts.gov.in/hcservices/main.php`.
+- Redirects to `https://hcservices.ecourts.gov.in/hcservices/main.php`. A GET of `/hcservices/` now returns HTTP 403, so the adapter opens `main.php` directly.
 - `/robots.txt` returns HTTP 404, so no robots rules are published.
 - Terms and Conditions: content is for reference only and is not a legal document; no liability; governed by Indian law with exclusive jurisdiction of Indian courts.
 - Copyright Policy, Disclaimer, and Hyper Linking Policy match the district-court portal.

@@ -77,7 +77,11 @@ export function createNotifyTool() {
         });
         await response.body?.cancel();
         if (response.status >= 200 && response.status < 300) {
-          await api.commit((tx) => finishEffect(tx, cnr, "sentNotifications", key, api.taskId, "done", api.now()), context);
+          await api.commit(async (tx) => {
+            await finishEffect(tx, cnr, "sentNotifications", key, api.taskId, "done", api.now());
+            const state = await tx.doc(CaseDoc, cnr, { cnr, courtType: null, now: api.now() });
+            if (state.pendingNotify?.changeHash === args.changeHash) state.pendingNotify = null;
+          }, context);
           return result({ outcome: "done", key });
         }
         await api.commit((tx) => finishEffect(tx, cnr, "sentNotifications", key, api.taskId, "uncertain", api.now()), context);

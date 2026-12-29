@@ -194,7 +194,10 @@ export function createHttpClient(options: HttpClientOptions): PortalClient {
           url.search === "" ? text : text.split(url.href).join(base.url).split(url.search).join("");
         clean.message = hide(clean.message);
         if (clean.stack !== undefined) clean.stack = hide(clean.stack);
-        await log({ ...base, status: null, error: hide(errorMessage(error)) });
+        // fetch reports only "fetch failed"; the cause carries a code such as ECONNRESET.
+        const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+        const detail = typeof code === "string" && /^[A-Z0-9_]{2,40}$/.test(code) ? ` (${code})` : "";
+        await log({ ...base, status: null, error: hide(errorMessage(error)) + detail });
         if (!context.abortSignal?.aborted && !init.signal?.aborted) await backoff.recordFailure(key, null, context);
         throw clean;
       }

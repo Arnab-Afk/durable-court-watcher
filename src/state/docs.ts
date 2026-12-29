@@ -37,6 +37,14 @@ export type CaseState = {
   backoffUntil: number | null;
   sentNotifications: Record<string, EffectRecord>;
   downloadedOrders: Record<string, EffectRecord>;
+  /** A detected change whose notification has not been claimed yet. */
+  pendingNotify: PendingNotify | null;
+};
+
+export type PendingNotify = {
+  changeHash: string;
+  summary: string;
+  newOrderIds: string[];
 };
 
 export type CaseSeed = {
@@ -125,6 +133,7 @@ export const CaseDoc = defineDocFamily<CaseState, CaseSeed>({
     backoffUntil: null,
     sentNotifications: {},
     downloadedOrders: {},
+    pendingNotify: null,
   }),
   checkpointWhen,
 });

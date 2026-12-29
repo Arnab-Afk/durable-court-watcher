@@ -7,7 +7,8 @@ import { parseHtml, textOf, type HtmlNode } from "./html.js";
 import type { CaptchaAnswer, CaptchaChallenge, CaseSnapshot, PortalAdapter, PortalResult } from "./types.js";
 
 const ORIGIN = "https://hcservices.ecourts.gov.in";
-const BASE = `${ORIGIN}/hcservices/`;
+// The directory URL /hcservices/ now returns HTTP 403. The live entry page is main.php.
+const BASE = `${ORIGIN}/hcservices/main.php`;
 
 export type HighReply =
   | { kind: "case"; value: CisCase<string> }

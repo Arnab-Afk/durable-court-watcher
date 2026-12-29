@@ -128,6 +128,7 @@ type CaseState = {
   backoffUntil: number | null;
   sentNotifications: Record<string, EffectRecord>;
   downloadedOrders: Record<string, EffectRecord>;
+  pendingNotify: { changeHash: string; summary: string; newOrderIds: string[] } | null;
 };
 
 type CaptchaMetadata = {
@@ -253,7 +254,7 @@ Delivery from `signal` or `approve` is one commit:
 
 - If `CheckDoc.fetched` is already true for this cycle, return the stored outcome without another request.
 - Otherwise call the portal adapter for the case's `courtType`.
-- On success, in one commit update `CaseDoc` and record the change in `CheckDoc`. The first successful fetch sets the baseline and produces no change.
+- On success, in one commit update `CaseDoc` and record the change in `CheckDoc`. The first successful fetch sets the baseline and produces no change. A detected change is also stored on `CaseDoc.pendingNotify`. If a later fetch sees the same snapshot and `sentNotifications` has no record for that change, `fetch_case` returns the stored `changeHash` again. A `claimed`, `done`, or `uncertain` notification is not re-offered. A successful `notify` clears `pendingNotify`.
 - `changeHash` is `sha256` of the canonical JSON of the new status, hearing dates, and `orderListHash`.
 - On CAPTCHA, save the challenge image and session, write a `PendingWaitDoc`, and return `{ kind: "sleep", signals: [Captcha.key(signalKey)], until: expiresAt, checkpoint: { waitId, attempt } }`.
 - On wake, read the answer with `api.readSignal`. If the memo `captcha-used:<waitId>` already exists, request a new challenge. Otherwise set that memo and then submit the answer once.

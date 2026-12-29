@@ -177,6 +177,7 @@ describe("high court portal", () => {
     });
     const adapter = createHighAdapter(portal.client);
     const first = challenge(await adapter.fetchCase(f.HIGH_CNR, null, context));
+    assert.equal(portal.calls[0]?.url.pathname, "/hcservices/main.php");
     const second = challenge(await adapter.fetchCase(f.HIGH_CNR, { session: first.session, answer: "bad" }, context));
     const snapshot = ok(await adapter.fetchCase(f.HIGH_CNR, { session: second.session, answer: "good" }, context));
     const post = portal.calls.find((c) => c.method === "POST")!;

@@ -15,6 +15,7 @@ import { orderListHash } from "../src/portals/snapshot.js";
 import type { CaptchaAnswer, CaseSnapshot, PortalAdapter, PortalResult } from "../src/portals/types.js";
 import { scanStorageForSecrets } from "../src/runtime/smoke-turn.js";
 import { CaseDoc, CheckDoc, WatchIndexDoc, type CheckState, type PendingWait } from "../src/state/docs.js";
+import { notifyKey } from "../src/state/effects.js";
 import { CAPTCHA_WAIT_MS, getWait, listOpenWaits, resolveWait } from "../src/state/waits.js";
 import { HIGH_CNR as CNR, PNG } from "./fixtures/portals.js";
 import { context, tempDir, withEnv } from "./helpers.js";
@@ -218,6 +219,35 @@ describe("fetch_case", () => {
     assert.deepEqual(state.newOrderIds, ["o2"]);
     assert.match(state.summary ?? "", /Next hearing changed from 2027-01-10 to 2027-02-10/);
     assert.equal((await harness.snapshot(WatchIndexDoc, context))?.cases[CNR]?.lastChangeAt, clock);
+  });
+
+  it("keeps an unsent change visible until notify is claimed", async () => {
+    await finish(await startCheck(1));
+    const changed: CaseSnapshot = {
+      ...baseline,
+      nextHearingDate: "2027-03-01",
+    };
+    handler = () => ({ kind: "ok", value: changed });
+    await finish(await startCheck(2));
+    const changeHash = (await check()).changeHash;
+    assert.match(changeHash ?? "", /^[0-9a-f]{64}$/);
+    assert.equal((await harness.snapshot(CaseDoc, CNR, context))?.pendingNotify?.changeHash, changeHash);
+
+    await finish(await startCheck(3));
+    const resurfaced = await check();
+    assert.equal(resurfaced.changeHash, changeHash);
+    assert.match(resurfaced.summary ?? "", /Unsent change/);
+
+    const key = notifyKey(CNR, changeHash!);
+    await harness.commit(async (tx) => {
+      (await tx.doc(CaseDoc, CNR, { cnr: CNR, courtType: "high", now: clock })).sentNotifications[key] = {
+        state: "uncertain",
+        taskId: 1 as never,
+        at: clock,
+      };
+    }, context);
+    await finish(await startCheck(4));
+    assert.equal((await check()).changeHash, null);
   });
 
   it("parks on a CAPTCHA and resumes after reopening", async () => {

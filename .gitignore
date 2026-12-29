@@ -10,3 +10,4 @@ logs/
 *.db-*
 *.sqlite
 *.sqlite-*
+!artifacts/watcher.sqlite

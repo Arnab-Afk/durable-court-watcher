@@ -100,6 +100,7 @@ describe("settling a check", () => {
     backoffUntil: NOW - 1,
     sentNotifications: {},
     downloadedOrders: {},
+    pendingNotify: null,
     ...patch,
   });
   const check = (outcome: CheckOutcome): CheckState => ({

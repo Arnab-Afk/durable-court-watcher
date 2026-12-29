@@ -160,7 +160,7 @@ export async function startMockServers(): Promise<MockServers> {
       return send(res, 200, "", { "content-type": "text/html" });
     }
     const portal = "/hcservices.ecourts.gov.in/hcservices";
-    if (path === `${portal}/`) {
+    if (path === `${portal}/` || path === `${portal}/main.php`) {
       if (state.hold === "open") {
         state.held = "open";
         return;

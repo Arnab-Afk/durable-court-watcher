@@ -22,8 +22,10 @@ import {
   type CheckOutcome,
   type CheckState,
   type CourtType,
+  type PendingNotify,
   type PendingWait,
 } from "../../state/docs.js";
+import { notifyKey } from "../../state/effects.js";
 import { CAPTCHA_WAIT_MS, createWait, getWait, listOpenWaits, resolveWait, waitIdFor } from "../../state/waits.js";
 import { errorMessage, REDACTED, redact, redactError } from "../../util/secrets.js";
 import { nextIstMidnight } from "../../util/time.js";
@@ -113,6 +115,13 @@ function normalize(snapshot: CaseSnapshot): CaseSnapshot {
       })),
     ),
   };
+}
+
+/** The stored change, unless a notification for it was already claimed, finished, or left uncertain. */
+function unsentChange(state: CaseState): PendingNotify | null {
+  const pending = state.pendingNotify ?? null;
+  if (pending === null) return null;
+  return Object.hasOwn(state.sentNotifications, notifyKey(state.cnr, pending.changeHash)) ? null : pending;
 }
 
 function previousSnapshot(state: CaseState): CaseSnapshot | null {
@@ -265,11 +274,18 @@ export function createFetchCaseTool({ adapters, sessions }: FetchCaseDeps) {
         summary = `Baseline recorded. ${describe(snapshot)}`;
       } else if (snapshotHash(before) === hash) {
         summary = `No change. ${describe(snapshot)}`;
+        const pending = unsentChange(state as CaseState);
+        if (pending !== null) {
+          changeHash = pending.changeHash;
+          newOrderIds = [...pending.newOrderIds];
+          summary = `Unsent change from an earlier check. ${pending.summary}`;
+        }
       } else {
         const known = new Set(before.orders.map((o) => o.orderId));
         newOrderIds = snapshot.orders.filter((o) => !known.has(o.orderId)).map((o) => o.orderId);
         changeHash = hash;
         summary = diff(before, snapshot, newOrderIds);
+        state.pendingNotify = { changeHash, summary: clean(summary), newOrderIds: [...newOrderIds] };
       }
 
       const keepDormant = state.status === "dormant" && snapshot.status === "active" && changeHash === null;
