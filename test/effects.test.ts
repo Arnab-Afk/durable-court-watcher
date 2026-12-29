@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -47,6 +50,7 @@ describe("download, notify, and review", () => {
   let faux: ReturnType<typeof fauxProvider>;
   let writer: ReturnType<typeof createBindableWriter>;
   let sink: WebhookSink | undefined;
+  let closeReceiver: (() => Promise<void>) | undefined;
   let parallel = false;
 
   const adapter: PortalAdapter = {
@@ -176,9 +180,39 @@ describe("download, notify, and review", () => {
     await idle();
   }
 
+  const downloadCall = { name: "download_order_pdf", args: { cnr: CNR, orderId: ORDER.orderId, orderDate: ORDER.orderDate } };
+  const key = downloadKey(CNR, ORDER.orderId, ORDER.orderDate);
+  const downloadState = async () => (await harness.snapshot(CaseDoc, CNR, context))?.downloadedOrders[key]?.state;
+
+  function useWebhook(url: string) {
+    restoreEnv();
+    restoreEnv = withEnv({ WEBHOOK_URL: url, RESPAN_API_KEY: "respan-effects-secret" });
+  }
+
+  /** A webhook receiver with scripted responses. Returns the keys it received. */
+  async function receiver(respond: (res: ServerResponse) => void): Promise<string[]> {
+    const keys: string[] = [];
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        keys.push(String(req.headers["x-idempotency-key"]));
+        respond(res);
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    closeReceiver = () =>
+      new Promise((ok) => {
+        server.close(() => ok());
+        server.closeAllConnections();
+      });
+    useWebhook(`http://127.0.0.1:${(server.address() as AddressInfo).port}/events`);
+    return keys;
+  }
+
   beforeEach(async () => {
+    closeReceiver = undefined;
     ({ dir, cleanup: cleanupDir } = await tempDir());
-    restoreEnv = withEnv({ WEBHOOK_URL: WEBHOOK, RESPAN_API_KEY: "respan-effects-secret" });
+    restoreEnv = withEnv({ WEBHOOK_URL: undefined, RESPAN_API_KEY: "respan-effects-secret" });
     dbPath = join(dir, "watcher.sqlite");
     sessions = createSessionStore(dir);
     clock = Date.parse("2026-12-28T10:00:00+05:30");
@@ -193,6 +227,7 @@ describe("download, notify, and review", () => {
   afterEach(async () => {
     await harness.close(context).catch(() => {});
     await sink?.close().catch(() => {});
+    await closeReceiver?.();
     restoreEnv();
     await cleanupDir();
   });
@@ -240,6 +275,89 @@ describe("download, notify, and review", () => {
 
     const third = await submit([{ name: "download_order_pdf", args: { cnr: CNR, orderId: ORDER.orderId, orderDate: ORDER.orderDate } }]);
     await finish(third);
+    assert.equal(pdfCalls.length, 1);
+  });
+
+  it("posts one download event after an approved PDF is saved", async () => {
+    const logPath = join(dir, "webhook.jsonl");
+    sink = await startWebhookSink({ port: 0, logPath });
+    useWebhook(sink.url);
+
+    const denied = await submit([downloadCall]);
+    await approve(await approvalWait(), false);
+    await finish(denied);
+    assert.deepEqual(await readJsonl(logPath), []);
+
+    const id = await submit([downloadCall]);
+    const wait = await approvalWait();
+    assert.deepEqual(await readJsonl(logPath), []);
+    await approve(wait, true);
+    await finish(id);
+    assert.equal(await downloadState(), "done");
+
+    await finish(await submit([downloadCall]));
+    const events = await readJsonl<WebhookEventLog>(logPath);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]!.type, "download");
+    assert.equal(events[0]!.idempotencyKey, key);
+    assert.equal(events[0]!.event.idempotencyKey, key);
+    assert.equal(events[0]!.event.cnr, CNR);
+    assert.equal(events[0]!.event.orderId, ORDER.orderId);
+    assert.equal(events[0]!.event.bytes, PDF.byteLength);
+    await harness.close(context);
+    assert.deepEqual((await scanStorageForSecrets(dbPath)).leaked, []);
+  });
+
+  it("marks a failed download event uncertain and does not retry it", async () => {
+    const path = join(dir, "orders", CNR, `${key}.pdf`);
+    let savedFirst = false;
+    const keys = await receiver((res) => {
+      savedFirst = existsSync(path);
+      res.writeHead(500).end();
+    });
+    const id = await submit([downloadCall]);
+    await approve(await approvalWait(), true);
+    await finish(id);
+    assert.ok(savedFirst);
+    assert.equal(await downloadState(), "uncertain");
+    assert.match((await results()).at(-1) ?? "", /HTTP 500/);
+
+    await finish(await submit([downloadCall]));
+    assert.deepEqual(keys, [key]);
+    assert.equal(pdfCalls.length, 1);
+  });
+
+  it("keeps the webhook URL out of download delivery errors", async () => {
+    useWebhook(WEBHOOK);
+    const id = await submit([downloadCall]);
+    await approve(await approvalWait(), true);
+    await finish(id);
+    assert.equal(await downloadState(), "uncertain");
+    await harness.close(context);
+    assert.deepEqual((await scanStorageForSecrets(dbPath)).leaked, []);
+  });
+
+  it("does not resend a download event interrupted in flight", async () => {
+    let received!: () => void;
+    const inFlight = new Promise<void>((resolve) => (received = resolve));
+    const keys = await receiver(() => received());
+    await submit([downloadCall]);
+    const wait = await approvalWait();
+    await harness.commit(async (tx) => {
+      await tx.signal(wait.taskId, Approval, wait.signalKey, { allow: true });
+      await resolveWait(tx, wait);
+    }, context);
+    harness.resume();
+    await inFlight;
+    assert.equal(await downloadState(), "claimed");
+    await harness.close(context);
+
+    await open();
+    faux.setResponses([fauxAssistantMessage("done"), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+    await idle();
+    assert.equal(await downloadState(), "uncertain");
+    await finish(await submit([downloadCall]));
+    assert.deepEqual(keys, [key]);
     assert.equal(pdfCalls.length, 1);
   });
 

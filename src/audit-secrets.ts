@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig, loadEnvFile } from "./config.js";
 import { DB_FILE } from "./runtime/harness.js";
@@ -76,13 +77,27 @@ async function sqliteFiles(dbPath: string): Promise<string[]> {
   return files;
 }
 
+async function artifactFiles(dir: string): Promise<string[]> {
+  try {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    return entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 export async function auditSecrets(options: {
   dbPath: string;
   requestLog: string;
   webhookLog: string;
   sessionsDir: string;
+  /** Saved copies to scan as well. With copies present, the live database may be absent. */
+  artifactsDir?: string;
 }): Promise<AuditResult> {
-  const candidates = [...(await sqliteFiles(options.dbPath)), options.requestLog, options.webhookLog];
+  const artifacts = options.artifactsDir === undefined ? [] : await artifactFiles(options.artifactsDir);
+  const live = artifacts.length > 0 && !existsSync(options.dbPath) ? [] : await sqliteFiles(options.dbPath);
+  const candidates = [...live, options.requestLog, options.webhookLog, ...artifacts];
   const files: string[] = [];
   const secrets = secretVariants();
   const cookies = await sessionCookieValues(options.sessionsDir);
@@ -122,8 +137,9 @@ async function main(): Promise<number> {
     requestLog: join(config.logDir, "requests.jsonl"),
     webhookLog: join(config.logDir, "webhook-events.jsonl"),
     sessionsDir: join(config.dataDir, "sessions"),
+    artifactsDir: resolve("artifacts"),
   });
-  console.log(`Scanned: ${result.files.map((file) => basename(file)).join(", ")}`);
+  console.log(`Scanned: ${result.files.map((file) => relative(process.cwd(), file).replaceAll("\\", "/")).join(", ")}`);
   if (result.unset.length > 0) console.log(`Not set, skipped: ${result.unset.join(", ")}`);
   if (result.leaked.length > 0) {
     console.error(`FAIL: found ${result.leaked.join(", ")}`);

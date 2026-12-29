@@ -45,7 +45,14 @@ Fill in `.env`. Do not commit it.
 | `logs/requests.jsonl` | Outbound request log. Query tokens are redacted. |
 | `logs/webhook-events.jsonl` | Events received by the local webhook sink. |
 
-`.env`, `data/`, and `logs/` stay out of git.
+`.env`, `data/` (including `data/sessions/`), and `logs/` stay out of git.
+
+### Saved live-run artifacts
+
+Secret-audited copies from the live run are tracked in the repo:
+
+- `artifacts/watcher.sqlite`: the main database, with baselines for all five test cases.
+- `artifacts/requests.jsonl`: the outbound request log. It also includes requests from the smoke test and from the separate notification and download test.
 
 ## Commands
 
@@ -72,9 +79,17 @@ npm run watcher -- approve <waitId> --deny
 - `run` continues due checks until idle. A CAPTCHA or download approval is left parked.
 - `pending` lists unresolved waits, including the CAPTCHA image path.
 - `signal <waitId> <answer>` delivers the CAPTCHA answer and continues the check.
-- `approve <waitId>` allows one order PDF download. `--deny` refuses it.
+- `approve <waitId>` allows one order PDF download. `--deny` refuses it. After the PDF is saved, the watcher posts one `download` event with its idempotency key to `WEBHOOK_URL`. If that delivery fails, the PDF is kept, the action is marked `uncertain`, and it is not retried.
 
 CNRs are passed on the command line. They are not stored in `src/`.
+
+## Web UI
+
+```powershell
+npm run ui
+```
+
+Open `http://127.0.0.1:4173` (change the port with `npm run ui -- --port <n>`). The page in `ui/index.html` covers the same commands: add cases, run or stop due checks, answer CAPTCHAs, and approve or deny downloads. It also shows case details, saved PDFs, the latest agent transcript, request and webhook logs, and the action ledger. From **Tools** you can start the webhook sink, run the secret audit, and run the tests. The server listens on localhost only and takes the same process lock as the CLI.
 
 ## Tests and checks
 
@@ -89,7 +104,7 @@ npm run build
 - `npm test` runs the unit suite.
 - `npm run test:crash` kills the watcher during a fetch, a parked CAPTCHA, and an interrupted download, then checks recovery and a secret scan.
 - `npm run smoke` needs `RESPAN_API_KEY`. It asks the configured model to call `web_search` once and scans the smoke database for secrets.
-- `npm run audit:secrets` scans `data/watcher.sqlite` (and its WAL files), `logs/requests.jsonl`, and `logs/webhook-events.jsonl` for `RESPAN_API_KEY`, `WEBHOOK_URL`, `EXA_API_KEY`, and portal session cookies. Cookies are matched by the values in open session files and by known eCourts and Supreme Court cookie names, since session files are deleted after use. Unset variables are reported as skipped. The command exits non-zero if anything leaks. Run it with the same `.env` the watcher used, after `data/watcher.sqlite` exists.
+- `npm run audit:secrets` scans `data/watcher.sqlite` (and its WAL files), `logs/requests.jsonl`, `logs/webhook-events.jsonl`, and every file in `artifacts/` for `RESPAN_API_KEY`, `WEBHOOK_URL`, `EXA_API_KEY`, and portal session cookies. Cookies are matched by the values in open session files and by known eCourts and Supreme Court cookie names, since session files are deleted after use. Unset variables are reported as skipped. The command exits non-zero if anything leaks. Run it with the same `.env` the watcher used. On a fresh clone with no live database, it scans `artifacts/` alone.
 
 ## Live check
 
@@ -97,6 +112,6 @@ npm run build
 2. Start `npm run webhook-sink -- --port 8787`.
 3. Add each CNR, then `npm run watcher -- run`.
 4. When `run` exits with a parked CAPTCHA, open the image from `pending`, then `signal` the answer.
-5. When a new order is listed, `approve` one download wait.
-6. Run a second check only after the next scheduled wake, or by inspecting that the stored snapshot did not produce a second notification or download.
+5. The first check only records a baseline. When a later check finds a new order, `approve` its download wait.
+6. Run `npm run watcher -- run` again after the printed wake time. An unchanged case produces no further notification or download.
 7. Run `npm run audit:secrets`.

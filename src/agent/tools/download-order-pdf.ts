@@ -20,10 +20,11 @@ import type { CaptchaAnswer, CaptchaChallenge, PortalAdapter, PortalResult } fro
 import { CaseDoc, type CourtType, type EffectRecord, type Order, type PendingWait } from "../../state/docs.js";
 import { claimEffect, downloadKey, finishEffect, releaseClaim } from "../../state/effects.js";
 import { captchaWaitMs, createWait, getWait, listOpenWaits, resolveWait, waitIdFor } from "../../state/waits.js";
-import { errorMessage, redact, redactError } from "../../util/secrets.js";
+import { errorMessage, getSecret, redact, redactError } from "../../util/secrets.js";
 import { Approval, Captcha } from "../signals.js";
 
 export const MAX_CAPTCHA_ATTEMPTS = 3;
+const WEBHOOK_TIMEOUT_MS = 15_000;
 
 export type DownloadCheckpoint = { waitId: string; attempt: number };
 
@@ -52,6 +53,43 @@ function existing(record: EffectRecord, key: string, path: string): ToolExecutio
 
 export function orderPdfPath(dataDir: string, cnr: string, key: string): string {
   return join(dataDir, "orders", cnr, `${key}.pdf`);
+}
+
+/** Posts one `download` event. Returns a failure summary, or null on success or when no webhook is configured. */
+async function postDownloadEvent(
+  cnr: string,
+  order: Order,
+  key: string,
+  bytes: number,
+  now: number,
+  context: Context,
+): Promise<string | null> {
+  const url = getSecret("WEBHOOK_URL");
+  if (url === undefined) return null;
+  const body = JSON.stringify({
+    type: "download",
+    cnr,
+    idempotencyKey: key,
+    orderId: redact(order.orderId),
+    orderDate: order.orderDate,
+    title: redact(order.title),
+    bytes,
+    timestamp: new Date(now).toISOString(),
+  });
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-idempotency-key": key },
+      body,
+      signal: AbortSignal.any([context.abortSignal ?? new AbortController().signal, AbortSignal.timeout(WEBHOOK_TIMEOUT_MS)]),
+      redirect: "manual",
+    });
+    await response.body?.cancel();
+    return response.status >= 200 && response.status < 300 ? null : `Webhook returned HTTP ${response.status}`;
+  } catch (error) {
+    if (context.abortSignal?.aborted) throw error;
+    return `Webhook delivery failed: ${errorMessage(error)}`;
+  }
 }
 
 export function createDownloadOrderPdfTool({ adapters, sessions, dataDir }: DownloadDeps) {
@@ -229,6 +267,12 @@ export function createDownloadOrderPdfTool({ adapters, sessions, dataDir }: Down
       }
 
       await savePdf(cnr, key, fetched.value);
+      // The record stays claimed until the event is delivered, so a crash here leaves it uncertain.
+      const failure = await postDownloadEvent(cnr, order as Order, key, fetched.value.byteLength, api.now(), context);
+      if (failure !== null) {
+        await finish(api, cnr, key, "uncertain", context);
+        return result({ outcome: "uncertain", key, path, summary: `PDF saved. ${failure}`.slice(0, 300) }, true);
+      }
       await finish(api, cnr, key, "done", context);
       await cleanup(api, context);
       return result({ outcome: "done", key, path });

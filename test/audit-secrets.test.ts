@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -74,6 +74,24 @@ describe("secret audit", () => {
     assert.deepEqual((await auditSecrets(paths)).leaked, []);
     await writeFile(paths.requestLog, "HCSERVICES_SESSID=abcdefghijklmnop");
     assert.deepEqual((await auditSecrets(paths)).leaked, ["portal session cookie"]);
+  });
+
+  it("scans saved artifacts alongside or without the live database", async () => {
+    const artifactsDir = join(dir, "artifacts");
+    await mkdir(artifactsDir);
+    await writeFile(join(artifactsDir, "watcher.sqlite"), "clean");
+    await writeFile(join(artifactsDir, "requests.jsonl"), "clean");
+    assert.equal((await auditSecrets({ ...paths, artifactsDir })).files.length, 5);
+
+    await writeFile(join(artifactsDir, "requests.jsonl"), SECRETS.RESPAN_API_KEY);
+    const run = cli();
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /data\/watcher\.sqlite.*artifacts\/requests\.jsonl/);
+
+    await rm(join(dir, "data"), { recursive: true });
+    const only = await auditSecrets({ ...paths, artifactsDir });
+    assert.deepEqual(only.leaked, ["RESPAN_API_KEY"]);
+    assert.equal(only.files.length, 4);
   });
 
   it("exits non-zero without printing the leaked value", async () => {

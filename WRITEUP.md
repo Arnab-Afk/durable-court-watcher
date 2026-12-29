@@ -2,30 +2,30 @@
 
 ## Architecture and durability
 
-Each CLI command takes an OS exclusive lock on `data/watcher.lock.sqlite`, opens one SQLite Harness, and exits. The lock is released if the process dies, including on `kill -9`. A second command exits 75 while the lock is held.
+Each CLI command takes an OS exclusive lock on `data/watcher.lock.sqlite`, opens one SQLite Harness, and exits when idle. The OS releases the lock if the process dies, even on `kill -9`. A concurrent command exits 75.
 
-Each CNR gets its own ownerless conversation and one background `watcher.case` task. Case state lives in pi-durable Documents: the snapshot, the current check, the watch index, the daily budget, and open human waits. One parked CAPTCHA does not block the other cases.
-
-A check resets the conversation, asks the model to call `fetch_case`, and reviews the result. A CAPTCHA stores the session and image under `data/sessions/`, writes a pending wait, and sleeps on a signal until a person runs `signal` or the wait expires. A download waits on an approval signal the same way. `run` then exits and prints the next wake time.
+Each CNR gets an ownerless conversation and a background `watcher.case` task, so one parked case does not block the others. pi-durable Documents hold the case snapshot, current check, watch index, daily budget, and open human waits. A check resets the conversation and asks the model to call `fetch_case`. On a CAPTCHA, the tool keeps the session and image in `data/sessions/`, records a wait, and sleeps durably until `signal` delivers an answer or the wait expires. Downloads wait the same way for `approve`.
 
 ## Idempotency and crash recovery
 
-`fetch_case` and `web_search` use `replay: "safe"`. `notify` and `download_order_pdf` use `replay: "unsafe"`. Their keys are a SHA-256 of the case and the change, or of the case and the order. The key is stored as `claimed` before the side effect, then `done` on success, or `uncertain` if the request may already have been sent. Claimed and uncertain records are never retried automatically.
+`fetch_case` and `web_search` use `replay: "safe"`. `notify` and `download_order_pdf` use `replay: "unsafe"`, keyed by a SHA-256 of the case and change, or the case, order, and date. The ledger stores `claimed` before the effect, then `done`, or `uncertain` if the effect may have happened. Claimed and uncertain actions are never retried automatically. A download stays claimed until its PDF is saved and its `download` event is delivered.
 
-`fetch_case` saves the new snapshot in the same commit that records a change. That would hide an unsent change on the next cycle, so the case also stores `pendingNotify`. A later unchanged fetch returns that `changeHash` again only while `sentNotifications` has no record for it. A missing `WEBHOOK_URL` releases the claim. A successful notify clears the pending change.
+Because `fetch_case` saves the snapshot before notification, it also stores `pendingNotify`. A later unchanged check re-offers that change only if no ledger record exists.
 
-`npm run test:crash` kills real child processes. It checks that an interrupted fetch resumes and notifies once, that a parked CAPTCHA can still be answered after the kill, and that an interrupted download becomes `uncertain` and a repeated approval does not download again. It also scans storage and logs for the test secrets.
+`npm run test:crash` kills real processes. An interrupted fetch resumes and notifies once, a parked CAPTCHA survives a kill, and an interrupted download becomes `uncertain` while a double approval downloads once.
 
 ## Portal compliance, budget, and secrets
 
-Case data comes only from the three official portals, plus `api.sci.gov.in` for Supreme Court order PDFs. Supreme Court robots rules are enforced. Requests use a descriptive User-Agent, one in-flight call per portal, and at least three seconds between calls to the same host. Redirects count against a daily budget of 200, reset at IST midnight. HTTP 403 and 429 pause that portal for the rest of the invocation. Failures back off up to 24 hours.
+Case data comes only from the three official portals and `api.sci.gov.in` for PDFs. Humans answer every CAPTCHA, and Supreme Court robots rules are enforced. Requests carry a descriptive User-Agent, run one at a time per host, and are spaced three seconds apart. The daily budget defaults to 200 requests, including redirects, and resets at IST midnight. Failures back off exponentially up to 24 hours, and 403 or 429 pauses that host for the invocation.
 
-API keys and `WEBHOOK_URL` are read from the environment inside the provider and tools. They are not tool arguments, and they are scrubbed from errors, logs, and stored results. Portal cookies stay in `data/sessions/`. `npm run audit:secrets` checks the live database, the request log, and the webhook sink log for those values and for cookie values taken from the session files.
+Secrets are read from the environment at runtime, never passed as tool arguments, and scrubbed from errors and logs. `npm run audit:secrets` scans live storage, logs, and saved artifacts.
 
 ## Live portals, tradeoffs, and next steps
 
-A live CAPTCHA session opened for the Supreme Court and the district portal, and both returned a PNG. High Court `/hcservices/` now returns HTTP 403 with an empty body. `/hcservices/main.php` still serves the CAPTCHA and the CNR form, so the adapter opens that page.
+`npm run smoke` passed with `deepseek/deepseek-flash`. All five test cases were parsed live. The Supreme Court case had 38 orders, Delhi High Court 12, and the disposed North Delhi district case 17. The disposed Allahabad case and the pending Punjab and Haryana case had none. I compared each result with the raw response and found no parser mismatch.
 
-The case parsers have unit fixtures, but a live case body needs a person to answer the CAPTCHA, and a watcher run needs `RESPAN_API_KEY`. Neither is available here, so a live notification, one real PDF approval, and a second check with no duplicate effect are unfinished. `npm run smoke` stops because the key is unset, so Respan acceptance of `deepseek/deepseek-flash` is unconfirmed.
+Quirks: `/hcservices/` returns 403, so the adapter opens `/hcservices/main.php`. An accepted High Court lookup redirects to a separate history page. Two High Court pages had no hearing history, and one still listed an October 2026 date as its next hearing. One connection dropped after an accepted CAPTCHA, and the retry succeeded. A wrong Supreme Court answer produced a fresh challenge.
 
-The main tradeoff is at-most-once notifications and downloads: an uncertain effect is left for a person. One pending change is kept per case. With more time I would confirm the live case layouts after human CAPTCHA answers and keep a short history of unsent changes.
+To test effects, I removed one order from a separate copy of the Supreme Court snapshot. The next live check sent one notification and, after approval, downloaded a 46 KB PDF. A second approval did nothing. The follow-up check was not completed because its CAPTCHA expired unanswered, so only automated tests cover duplicate suppression. The `download` event was added after this live run.
+
+The main tradeoff is at-most-once delivery: uncertain effects need human review. Each case keeps one pending change. Tools run sequentially, so a download requested before `notify` delayed the live notification until approval. With more time I would require notification before downloads, add a command to check a case early, and complete the live follow-up check.

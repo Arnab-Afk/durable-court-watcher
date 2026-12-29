@@ -239,15 +239,18 @@ describe("fetch_case", () => {
     assert.match(resurfaced.summary ?? "", /Unsent change/);
 
     const key = notifyKey(CNR, changeHash!);
-    await harness.commit(async (tx) => {
-      (await tx.doc(CaseDoc, CNR, { cnr: CNR, courtType: "high", now: clock })).sentNotifications[key] = {
-        state: "uncertain",
-        taskId: 1 as never,
-        at: clock,
-      };
-    }, context);
-    await finish(await startCheck(4));
-    assert.equal((await check()).changeHash, null);
+    let cycle = 4;
+    for (const state of ["claimed", "uncertain", "done"] as const) {
+      await harness.commit(async (tx) => {
+        (await tx.doc(CaseDoc, CNR, { cnr: CNR, courtType: "high", now: clock })).sentNotifications[key] = {
+          state,
+          taskId: 1 as never,
+          at: clock,
+        };
+      }, context);
+      await finish(await startCheck(cycle++));
+      assert.equal((await check()).changeHash, null, state);
+    }
   });
 
   it("parks on a CAPTCHA and resumes after reopening", async () => {

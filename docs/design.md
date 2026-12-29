@@ -269,7 +269,7 @@ Delivery from `signal` or `approve` is one commit:
 - Recompute the key from the matching `CaseDoc.orders` entry. Reject arguments that do not match a known order.
 - Require an approved `watcher.approval` signal on this same task, so the download stays gated even if the hook were missing.
 - In one commit, if `downloadedOrders[key]` exists, return the existing state. Otherwise write `claimed`.
-- Download to a temp file, check the `%PDF` header and a 50 MB limit, rename to `data/orders/<cnr>/<key>.pdf`, then mark `done`.
+- Download to a temp file, check the `%PDF` header and a 50 MB limit, rename to `data/orders/<cnr>/<key>.pdf`, POST one `{ type: "download", ... }` event to `WEBHOOK_URL` with the key in `X-Idempotency-Key`, then mark `done`. If delivery fails, keep the PDF and mark `uncertain`. The event is skipped when `WEBHOOK_URL` is unset.
 - If the portal asks for a CAPTCHA, release this task's claim and park for a person. On wake, claim the key again before submitting the answer.
 
 **`notify`**

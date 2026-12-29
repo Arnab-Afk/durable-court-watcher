@@ -409,6 +409,8 @@ describe("crash recovery", { timeout: 10 * 60_000 }, () => {
     assert.ok(pdf.startsWith("%PDF-"));
     assert.deepEqual(Object.keys(state.downloadedOrders).sort(), [firstKey, freshKey].sort());
     assert.equal((await notifications()).length, 1);
+    const downloads = (await readJsonl<WebhookEventLog>(sinkLog())).filter((event) => event.type === "download");
+    assert.deepEqual(downloads.map((event) => event.idempotencyKey), [freshKey]);
     await auditSecrets();
   });
 });
