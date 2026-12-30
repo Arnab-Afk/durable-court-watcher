@@ -22,6 +22,8 @@ export interface WebhookEventLog {
 
 export interface WebhookSinkOptions {
   readonly port?: number;
+  /** Bind address. Defaults to loopback; containers need 0.0.0.0. */
+  readonly host?: string;
   readonly logPath: string;
 }
 
@@ -91,7 +93,7 @@ function reply(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 }
 
-export async function startWebhookSink({ port = 8787, logPath }: WebhookSinkOptions): Promise<WebhookSink> {
+export async function startWebhookSink({ port = 8787, host = "127.0.0.1", logPath }: WebhookSinkOptions): Promise<WebhookSink> {
   const seen = await loadSeenKeys(logPath);
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -127,7 +129,7 @@ export async function startWebhookSink({ port = 8787, logPath }: WebhookSinkOpti
 
   await new Promise<void>((ok, fail) => {
     server.once("error", fail);
-    server.listen(port, "127.0.0.1", () => {
+    server.listen(port, host, () => {
       server.off("error", fail);
       ok();
     });
@@ -161,7 +163,8 @@ async function main() {
   const logger = createLogger();
   const config = loadConfig();
   const logPath = join(config.logDir, "webhook-events.jsonl");
-  const sink = await startWebhookSink({ port: cliPort(process.argv.slice(2)) ?? config.webhookSinkPort, logPath });
+  const host = process.env.WEBHOOK_SINK_HOST?.trim() || "127.0.0.1";
+  const sink = await startWebhookSink({ port: cliPort(process.argv.slice(2)) ?? config.webhookSinkPort, host, logPath });
   logger.info("webhook sink listening", { url: sink.url, logPath });
   const stop = () => void sink.close().then(() => process.exit(0));
   process.once("SIGINT", stop);

@@ -1,0 +1,19 @@
+npm warn Unknown user config "False". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> durable-court-watcher@0.1.0 test:crash
+> tsc -p tsconfig.test.json && node --test --test-concurrency=1 --test-reporter=spec dist-test/test/crash/crash-recovery.test.js
+
+▶ crash recovery
+  ✔ rejects an empty CNR and a concurrent invocation (11499.6142ms)
+  ✔ A: resumes a check killed mid-fetch and notifies once (9309.5826ms)
+  ✔ B: answers a CAPTCHA after the parked process is killed (8807.9183ms)
+  ✔ C: marks an interrupted download uncertain and honors a double approval once (29666.381ms)
+✔ crash recovery (59288.3385ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 65809.0621

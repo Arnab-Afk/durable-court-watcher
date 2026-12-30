@@ -1,0 +1,46 @@
+x-app: &app
+  build: .
+  image: durable-court-watcher:local
+  init: true
+
+services:
+  webhook-sink:
+    <<: *app
+    # The entrypoint drops root before starting the app. See docker-entrypoint.sh.
+    user: "0:0"
+    command: ["npm", "run", "webhook-sink", "--", "--port", "8787"]
+    environment:
+      WEBHOOK_SINK_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/events').then((r) => process.exit(r.status === 405 ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  watcher:
+    <<: *app
+    profiles: ["cli"]
+    user: "0:0"
+    env_file: .env
+    environment:
+      # Overrides WEBHOOK_URL from .env, which stays valid for runs outside Docker.
+      WEBHOOK_URL: ${DOCKER_WEBHOOK_URL:-http://webhook-sink:8787/events}
+      WATCHER_DATA_DIR: /app/data
+      WATCHER_LOG_DIR: /app/logs
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./artifacts:/app/artifacts:ro
+    depends_on:
+      webhook-sink:
+        condition: service_healthy
+
+  # No secrets and no host mounts.
+  tests:
+    <<: *app
+    profiles: ["cli"]
+    command: ["npm", "test"]

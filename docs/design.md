@@ -385,6 +385,7 @@ If a next hearing falls before the computed check, the check moves to 08:00 IST 
 | `WATCHER_LOG_DIR` | Log directory, default `logs/` |
 | `WATCHER_USER_AGENT` | Outbound User-Agent |
 | `WEBHOOK_SINK_PORT` | Local webhook sink port, default 8787 |
+| `WEBHOOK_SINK_HOST` | Standalone sink bind address, default `127.0.0.1`. Docker Compose sets `0.0.0.0` |
 
 - The model provider is built as in `sdk-and-portals.md`, with `id` taken from `MODEL_ID`.
 - Because each conversation stores its model in `pi.agent`, `run` reconfigures any case conversation whose stored `modelId` differs. A generation already in flight keeps the model ID in its checkpoint, so before `resume()` the runner calls `models.setProvider` again with every model ID found in live generation checkpoints added.
